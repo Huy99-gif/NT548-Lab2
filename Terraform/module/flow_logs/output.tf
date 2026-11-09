@@ -7,7 +7,7 @@ output "log_group_arn" {
 }
 
 output "role_arn" {
-  value = aws_iam_role.flow.arn
+  value = data.aws_iam_role.lab.arn
 }
 
 output "kms_key_arn" {

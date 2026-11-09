@@ -51,3 +51,9 @@ variable "private_subnet_cidr" {
   type    = string
   default = "10.0.2.0/24"
 }
+
+variable "instance_profile_name" {
+  description = "Instance profile có sẵn trong AWS Sandbox/Learner Lab (không tạo IAM role mới)"
+  type        = string
+  default     = "LabInstanceProfile"
+}

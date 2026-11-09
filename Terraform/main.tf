@@ -48,14 +48,7 @@ module "security_group" {
   my_ip  = var.my_ip
 }
 
-# 6. IAM Role (SSM) gắn cho EC2 - đáp ứng Checkov CKV2_AWS_41
-module "iam" {
-  source = "./module/iam"
-
-  name = var.project_name
-}
-
-# 7. EC2
+# 6. EC2 (sandbox không cho tạo IAM role -> dùng sẵn LabInstanceProfile)
 module "public_ec2" {
   source = "./module/ec2"
 
@@ -65,7 +58,7 @@ module "public_ec2" {
   subnet_id            = module.vpc.public_subnet_id
   sg_id                = module.security_group.public_sg_id
   key_name             = var.key_name
-  iam_instance_profile = module.iam.instance_profile_name
+  iam_instance_profile = var.instance_profile_name
 }
 
 module "private_ec2" {
@@ -77,7 +70,7 @@ module "private_ec2" {
   subnet_id            = module.vpc.private_subnet_id
   sg_id                = module.security_group.private_sg_id
   key_name             = var.key_name
-  iam_instance_profile = module.iam.instance_profile_name
+  iam_instance_profile = var.instance_profile_name
 
   # Private route table (-> NAT) phải xong trước khi tạo instance
   depends_on = [module.route_tables]

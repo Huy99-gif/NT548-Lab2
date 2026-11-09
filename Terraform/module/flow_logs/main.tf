@@ -69,42 +69,8 @@ resource "aws_cloudwatch_log_group" "flow" {
   tags = { Name = "${var.name}-flow-logs" }
 }
 
-# ---- IAM Role cho dịch vụ VPC Flow Logs ----
-data "aws_iam_policy_document" "assume_flow" {
-  statement {
-    actions = ["sts:AssumeRole"]
-
-    principals {
-      type        = "Service"
-      identifiers = ["vpc-flow-logs.amazonaws.com"]
-    }
-  }
+# ---- IAM Role cho VPC Flow Logs ----
+# AWS Sandbox/Learner Lab không cho tạo IAM role -> dùng LabRole có sẵn
+data "aws_iam_role" "lab" {
+  name = "LabRole"
 }
-
-data "aws_iam_policy_document" "flow_perm" {
-  statement {
-    actions = [
-      "logs:CreateLogStream",
-      "logs:PutLogEvents",
-      "logs:DescribeLogGroups",
-      "logs:DescribeLogStreams",
-    ]
-    resources = [
-      local.log_group_arn,
-      "${local.log_group_arn}:*",
-    ]
-  }
-}
-
-resource "aws_iam_role" "flow" {
-  name               = "${var.name}-vpc-flow-logs-role"
-  assume_role_policy = data.aws_iam_policy_document.assume_flow.json
-}
-
-resource "aws_iam_role_policy" "flow" {
-  name   = "${var.name}-vpc-flow-logs-policy"
-  role   = aws_iam_role.flow.id
-  policy = data.aws_iam_policy_document.flow_perm.json
-}
-
-# ---- Flow log (CKV2_AWS_11) ----
