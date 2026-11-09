@@ -1,0 +1,192 @@
+name: Terraform CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "Terraform/**"
+      - ".checkov.yaml"
+      - ".github/workflows/terraform.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Terraform/**"
+      - ".checkov.yaml"
+      - ".github/workflows/terraform.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Chỉ cho 1 lần chạy plan/apply tại một thời điểm (tránh tranh chấp state)
+concurrency:
+  group: terraform-lab02
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.10.5"
+  TF_WORKING_DIR: Terraform
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  # Biến đầu vào cho Terraform
+  TF_VAR_region: ${{ vars.AWS_REGION || 'us-east-1' }}
+  TF_VAR_my_ip: ${{ secrets.MY_IP }}
+  TF_VAR_key_name: ${{ vars.KEY_NAME }}
+
+jobs:
+  # ---------------------------------------------------------------
+  # 1. Checkov: quét bảo mật / tuân thủ mã Terraform
+  # ---------------------------------------------------------------
+  checkov:
+    name: Checkov scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # để upload SARIF lên tab Security
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Checkov
+        id: checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          config_file: .checkov.yaml
+          output_format: cli,sarif
+          output_file_path: console,results.sarif
+          soft_fail: false # có check FAILED => job fail => không được plan/apply
+
+      - name: Upload SARIF lên GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        continue-on-error: true # repo private không bật Code Scanning vẫn chạy tiếp
+        with:
+          sarif_file: results.sarif
+
+      - name: Lưu kết quả Checkov làm artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkov-results
+          path: results.sarif
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------
+  # 2. Format + Validate
+  # ---------------------------------------------------------------
+  validate:
+    name: Terraform fmt & validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: terraform init (không backend)
+        run: terraform init -backend=false -input=false
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: terraform validate
+        run: terraform validate
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+  # ---------------------------------------------------------------
+  # 3. Plan (chạy sau khi Checkov + validate đạt)
+  # ---------------------------------------------------------------
+  plan:
+    name: Terraform plan
+    needs: [checkov, validate]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # OIDC lấy credentials tạm của AWS
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform init
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: terraform plan
+        run: terraform plan -input=false -no-color -out=tfplan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: Hiển thị plan ở trang Summary
+        run: |
+          {
+            echo '### Terraform plan'
+            echo '```'
+            terraform show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: Lưu plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: ${{ env.TF_WORKING_DIR }}/tfplan
+          retention-days: 3
+
+  # ---------------------------------------------------------------
+  # 4. Apply (chỉ khi push vào main hoặc chạy tay; cần duyệt ở Environment "production")
+  # ---------------------------------------------------------------
+  apply:
+    name: Terraform apply
+    needs: plan
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform init
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: Tải plan đã duyệt
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan
+          path: ${{ env.TF_WORKING_DIR }}
+
+      - name: terraform apply
+        run: terraform apply -input=false -auto-approve tfplan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: Outputs
+        run: |
+          {
+            echo '### Terraform outputs'
+            echo '```'
+            terraform output
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        working-directory: ${{ env.TF_WORKING_DIR }}

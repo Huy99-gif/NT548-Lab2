@@ -1,0 +1,52 @@
+name: Terraform Destroy
+
+# Chạy tay để dọn hạ tầng (NAT Gateway/EIP tính phí theo giờ)
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Gõ "destroy" để xác nhận'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-lab02
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.10.5"
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  TF_VAR_region: ${{ vars.AWS_REGION || 'us-east-1' }}
+  TF_VAR_my_ip: ${{ secrets.MY_IP }}
+  TF_VAR_key_name: ${{ vars.KEY_NAME }}
+
+jobs:
+  destroy:
+    if: github.event.inputs.confirm == 'destroy'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform init
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+        working-directory: Terraform
+
+      - name: terraform destroy
+        run: terraform destroy -input=false -auto-approve
+        working-directory: Terraform

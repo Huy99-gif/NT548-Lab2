@@ -1,0 +1,4 @@
+# Copy file này thành terraform.tfvars rồi sửa giá trị (chỉ dùng khi chạy local)
+region   = "us-east-1"
+my_ip    = "x.x.x.x/32"
+key_name = "lab01-key" # tên Key Pair đã tạo sẵn trong EC2 console

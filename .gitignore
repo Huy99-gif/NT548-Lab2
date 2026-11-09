@@ -1,0 +1,12 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+*.auto.tfvars
+*.tfplan
+tfplan
+*.pem
+crash.log
+crash.*.log
+backend.hcl
+results.sarif

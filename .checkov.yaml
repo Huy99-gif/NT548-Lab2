@@ -1,0 +1,9 @@
+# Cấu hình Checkov (đọc bởi bridgecrewio/checkov-action và khi chạy local: checkov --config-file .checkov.yaml)
+directory:
+  - Terraform
+framework:
+  - terraform
+compact: true
+quiet: true
+# Không skip tập trung ở đây. Các ngoại lệ (nếu có) được ghi ngay trong code bằng
+#   #checkov:skip=<ID>:<lý do>
