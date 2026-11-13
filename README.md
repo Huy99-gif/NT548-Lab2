@@ -10,7 +10,7 @@
 | STT | Họ và tên | MSSV |
 |---|---|---|
 | 1 | Đào Quốc Huy | 24520655 |
-| 2 | _(chờ nhập)_ | _(chờ nhập)_ |
+| 2 | Lê Văn An    | 24520051 |
 
 ## 1. Tổng quan quy trình CI/CD
 
