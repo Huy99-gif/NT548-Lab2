@@ -1,9 +1,9 @@
-# NT548 – Bài tập thực hành 02 (Phần 1: Terraform + GitHub Actions + Checkov)
+# NT548 – Bài tập thực hành 02 (Phần 1: Terraform + GitHub Actions + Checkov, Phần 3: Jenkins CI/CD)
 
 ### Quản lý và triển khai hạ tầng AWS với Terraform, tự động hóa bằng GitHub Actions, kiểm tra bảo mật bằng Checkov
 
 > Repo này kế thừa hạ tầng của Bài tập 01 (VPC, Route Tables, NAT Gateway, EC2, Security Groups) và bổ sung CI/CD.
-> Phần 2 (CloudFormation + CodePipeline) và Phần 3 (Jenkins) sẽ được thêm sau.
+> Phần 2 (CloudFormation + CodePipeline) sẽ được thêm sau. Phần 3 (Jenkins CI/CD cho ứng dụng microservices) nằm trong thư mục [`Phan3-Jenkins/`](Phan3-Jenkins/), xem mục 9.
 
 **Nhóm thực hiện:**
 
@@ -42,6 +42,7 @@ Tài khoản là **AWS Sandbox (Learner Lab)** nên không tạo được OIDC p
 ├── .github/workflows/
 │   ├── terraform.yml                  # Checkov -> validate -> plan -> apply
 │   └── terraform-destroy.yml          # Dọn hạ tầng (chạy tay)
+├── Phan3-Jenkins/                     # Phần 3: ứng dụng microservices + Jenkinsfile + SonarQube + K8s
 └── Terraform/
     ├── main.tf, variables.tf, outputs.tf, providers.tf
     ├── terraform.tfvars.example       # Mẫu biến khi chạy local
@@ -170,3 +171,32 @@ Sau Terraform Destroy, nếu không dùng nữa thì xóa bucket state:
 ```powershell
 aws s3 rb s3://<bucket> --force
 ```
+
+## 9. Phần 3: Jenkins CI/CD cho ứng dụng microservices
+
+Mã nguồn nằm trong [`Phan3-Jenkins/`](Phan3-Jenkins/), hướng dẫn cài đặt và chạy chi tiết ở [`Phan3-Jenkins/README.md`](Phan3-Jenkins/README.md).
+
+**Ứng dụng:** 3 microservice (`frontend` Java 17 Spring Boot, `user-service` Java 17 Spring Boot, `product-service` Python Flask) và PostgreSQL 16 chạy trên Docker. Toàn bộ chạy **local** trên Docker Desktop (Kubernetes loại kind, 1 node); Jenkins và SonarQube chạy bằng container.
+
+**Pipeline (`Phan3-Jenkins/Jenkinsfile`):**
+
+| Stage | Nội dung |
+|---|---|
+| Checkout | Lấy mã nguồn từ GitHub |
+| Test (3 stage) | `mvn test` cho 2 service Java, `pytest` cho service Python (chạy trong container tạm) |
+| SonarQube Analysis | Quét chất lượng mã nguồn bằng `sonar-scanner-cli` |
+| Build Docker images | Build 3 image, gắn tag theo số build |
+| Trivy Scan (optional) | Quét lỗ hổng HIGH/CRITICAL, bật bằng tham số `RUN_TRIVY` |
+| Deploy to Kubernetes | `kubectl apply -f k8s/`, chờ `rollout status` |
+
+**Tạo job Jenkins:** New Item -> Pipeline -> Pipeline script from SCM -> Git, Repository URL là repo này, branch `*/main`, **Script Path: `Phan3-Jenkins/Jenkinsfile`**. Cần credential `sonar-token` (Secret text) và file kubeconfig đặt trong `jenkins_home` (xem README của thư mục).
+
+**Kiểm tra kết quả:**
+
+```powershell
+kubectl get pods
+kubectl get deploy -o wide
+kubectl port-forward svc/frontend 8000:8000    # mở http://localhost:8000
+```
+
+> Workflow GitHub Actions của Phần 1 chỉ chạy khi thay đổi `Terraform/**`, `.checkov.yaml` hoặc chính file workflow, nên mã nguồn Phần 3 không kích hoạt pipeline Terraform.
