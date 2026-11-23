@@ -18,7 +18,7 @@ spec:
           command: ["sh", "-c", "until pg_isready -h postgres -p 5432; do echo waiting for postgres; sleep 2; done"]
       containers:
         - name: user-service
-          image: user-service:latest
+          image: morningstart123/user-service:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 5001

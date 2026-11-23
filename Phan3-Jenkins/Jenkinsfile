@@ -13,6 +13,8 @@ pipeline {
         SONAR_HOST_URL = 'http://host.docker.internal:9000'
         // Ma nguon phan 3 nam trong thu muc con cua repo NT548-Lab2
         APP_DIR        = 'Phan3-Jenkins'
+        // Tai khoan Docker Hub de push image
+        DOCKERHUB_USER = 'morningstart123'
     }
 
     stages {
@@ -68,9 +70,9 @@ pipeline {
             steps {
                 dir(env.APP_DIR) {
                     sh '''
-                        docker build -t user-service:$BUILD_NUMBER -t user-service:latest ./user-service
-                        docker build -t product-service:$BUILD_NUMBER -t product-service:latest ./product-service
-                        docker build -t frontend:$BUILD_NUMBER -t frontend:latest ./frontend
+                        for svc in user-service product-service frontend; do
+                            docker build -t $DOCKERHUB_USER/$svc:$BUILD_NUMBER -t $DOCKERHUB_USER/$svc:latest ./$svc
+                        done
                     '''
                 }
             }
@@ -84,8 +86,24 @@ pipeline {
                 catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
                     sh '''
                         for img in user-service product-service frontend; do
-                            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache/ aquasec/trivy:latest image --timeout 30m --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --no-progress $img:$BUILD_NUMBER
+                            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache/ aquasec/trivy:latest image --timeout 30m --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --no-progress $DOCKERHUB_USER/$img:$BUILD_NUMBER
                         done
+                    '''
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-cred',
+                                 usernameVariable: 'DH_USER', passwordVariable: 'DH_PASS')]) {
+                    sh '''
+                        echo "$DH_PASS" | docker login -u "$DH_USER" --password-stdin
+                        for svc in user-service product-service frontend; do
+                            docker push $DOCKERHUB_USER/$svc:$BUILD_NUMBER
+                            docker push $DOCKERHUB_USER/$svc:latest
+                        done
+                        docker logout
                     '''
                 }
             }
