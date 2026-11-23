@@ -2,7 +2,7 @@ name: Terraform CI/CD
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, test/pipeline]
     paths:
       - "Terraform/**"
       - ".checkov.yaml"
