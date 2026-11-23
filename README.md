@@ -1,16 +1,7 @@
-<<<<<<< HEAD
-# NT548 – Bài tập thực hành 02 (Phần 1: Terraform + GitHub Actions + Checkov)
-
-### Quản lý và triển khai hạ tầng AWS với Terraform, tự động hóa bằng GitHub Actions, kiểm tra bảo mật bằng Checkov
-
-> Repo này kế thừa hạ tầng của Bài tập 01 (VPC, Route Tables, NAT Gateway, EC2, Security Groups) và bổ sung CI/CD.
-> Phần 2 (CloudFormation + CodePipeline) và Phần 3 (Jenkins) sẽ được thêm sau.
-=======
 # NT548 – Bài tập thực hành 02: CI/CD cho hạ tầng và ứng dụng
 
 > Môn: NT548 – Lab 02
 > Repo: https://github.com/Huy99-gif/NT548-Lab2
->>>>>>> e6d9dee (Fix readme)
 
 **Nhóm thực hiện:**
 
@@ -100,30 +91,7 @@ Tài khoản là **AWS Sandbox (Learner Lab)** nên không tạo được OIDC p
 
 > Workflow của Phần 1 chỉ chạy khi thay đổi `Terraform/**`, `.checkov.yaml` hoặc chính file workflow, nên mã nguồn Phần 3 không kích hoạt pipeline Terraform.
 
-<<<<<<< HEAD
-```
-.
-├── .checkov.yaml                      # Cấu hình Checkov
-├── .github/workflows/
-│   ├── terraform.yml                  # Checkov -> validate -> plan -> apply
-│   └── terraform-destroy.yml          # Dọn hạ tầng (chạy tay)
-└── Terraform/
-    ├── main.tf, variables.tf, outputs.tf, providers.tf
-    ├── terraform.tfvars.example       # Mẫu biến khi chạy local
-    ├── backend.hcl.example            # Mẫu cấu hình backend khi chạy local
-    └── module/
-        ├── vpc/                       # VPC, subnet, IGW, Default SG
-        ├── nat/                       # EIP + NAT Gateway
-        ├── route_tables/              # Public -> IGW, Private -> NAT
-        ├── security_group/            # SG cho public/private EC2
-        ├── ec2/                       # EC2 (dùng cho cả 2 instance)
-        └── flow_logs/                 # (mới) VPC Flow Logs + KMS + CloudWatch
-```
-
-## 3. Các thay đổi so với Bài 01 để đạt Checkov
-=======
 ### 3.2. Các thay đổi so với Bài 01 để đạt Checkov
->>>>>>> e6d9dee (Fix readme)
 
 | Check Checkov | Xử lý |
 |---|---|
@@ -239,8 +207,6 @@ Sau Terraform Destroy, nếu không dùng nữa thì xóa bucket state:
 ```powershell
 aws s3 rb s3://<bucket> --force
 ```
-<<<<<<< HEAD
-=======
 
 ---
 
@@ -382,4 +348,3 @@ kubectl exec deploy/postgres -- psql -U product_svc -d products_db -c "SELECT * 
 - **Phần 3:** mật khẩu database trong `postgres/init.sql`, `docker-compose.yml` và `k8s/postgres.yaml` là mật khẩu mẫu dùng cho bài lab, ba nơi phải khớp nhau. Không dùng cho môi trường thật.
 - **Phần 3:** image được build và dùng ngay trên Docker engine của máy (cluster kind dùng chung), nên pipeline không đẩy image lên registry. Nếu chạy trên cluster ở máy khác thì cần thêm stage push image và credential registry.
 - **Phần 3:** pipeline dùng file kubeconfig đặt sẵn trong `jenkins_home` (`/var/jenkins_home/.kube/config`), không đưa file này vào repo.
->>>>>>> e6d9dee (Fix readme)
