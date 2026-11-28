@@ -26,7 +26,7 @@ Bài thực hành gồm 3 phần, mỗi phần xây dựng một quy trình CI/C
 | Phần | Nội dung | Công cụ | Thư mục | Trạng thái |
 |---|---|---|---|---|
 | 1 | Quản lý và triển khai hạ tầng AWS bằng IaC, tự động hóa và kiểm tra bảo mật | Terraform, GitHub Actions, Checkov | `Terraform/`, `.github/workflows/` | Hoàn thành |
-| 2 | Triển khai hạ tầng AWS bằng CloudFormation với pipeline trên AWS | CloudFormation, CodePipeline | _(sẽ bổ sung)_ | Chưa thực hiện |
+| 2 | Triển khai hạ tầng AWS bằng CloudFormation với pipeline trên AWS | CloudFormation, CodeBuild (cfn-lint, Taskcat), CodePipeline, CodeCommit | `Phan2-CloudFormation/` | Hoàn thành |
 | 3 | Tự động build, test, quét chất lượng/bảo mật và deploy ứng dụng microservices | Jenkins, SonarQube, Trivy, Docker, Kubernetes | `Phan3-Jenkins/` | Hoàn thành |
 
 Hạ tầng ở Phần 1 kế thừa từ Bài tập 01 (VPC, Route Tables, NAT Gateway, EC2, Security Groups) và bổ sung CI/CD cùng các biện pháp bảo mật để đạt Checkov.
@@ -50,6 +50,10 @@ Hạ tầng ở Phần 1 kế thừa từ Bài tập 01 (VPC, Route Tables, NAT 
 │       ├── security_group/            # SG cho public/private EC2
 │       ├── ec2/                       # EC2 (dùng cho cả 2 instance)
 │       └── flow_logs/                 # (mới) VPC Flow Logs + KMS + CloudWatch
+├── Phan2-CloudFormation/              # Phần 2
+│   ├── templates/                     # main.yaml + 5 nested stack (hạ tầng Bài 01)
+│   ├── buildspec.yml, .taskcat.yml    # CodeBuild: cfn-lint, package, Taskcat
+│   └── pipeline/pipeline.yaml         # CodeCommit, CodeBuild, CodePipeline (IaC)
 └── Phan3-Jenkins/                     # Phần 3
     ├── frontend/                      # Spring Boot + index.html, Dockerfile, test
     ├── user-service/                  # Spring Boot + JPA, Dockerfile, test
@@ -212,7 +216,115 @@ aws s3 rb s3://<bucket> --force
 
 ## 4. Phần 2: CloudFormation + CodePipeline
 
-_Sẽ được bổ sung sau._
+Triển khai hạ tầng Bài 01 (VPC, Subnet, IGW, NAT Gateway, Route Tables, Security Groups, EC2) bằng **CloudFormation** (Nested Stack), kiểm tra mã bằng **cfn-lint** và **Taskcat** trên **AWS CodeBuild**, tự động build và deploy bằng **AWS CodePipeline** với mã nguồn trên **CodeCommit**. Bản thân pipeline cũng được định nghĩa bằng CloudFormation (`pipeline/pipeline.yaml`).
+
+### 4.1. Quy trình CI/CD
+
+```mermaid
+flowchart LR
+    DEV[git push codecommit] --> SRC[Source<br/>CodeCommit]
+    SRC --> BLD["Build (CodeBuild)<br/>cfn-lint → package → Taskcat"]
+    BLD --> APR[Approval<br/>duyệt tay]
+    APR --> DEP["Deploy<br/>CloudFormation CREATE_UPDATE"]
+    DEP --> AWS[(Stack lab02-cfn)]
+```
+
+| Stage | Việc làm |
+|---|---|
+| Source | Push vào nhánh `main` của CodeCommit → EventBridge rule kích hoạt pipeline (không polling) |
+| Build | CodeBuild chạy `buildspec.yml`: `cfn-lint` (lỗi → dừng), `aws cloudformation package` (đẩy 5 template con lên S3, sinh `packaged.yaml`), `taskcat test run` (deploy thử thật rồi tự xóa) |
+| Approval | Chờ người duyệt trước khi tạo hạ tầng thật (NAT tính phí theo giờ) |
+| Deploy | CloudFormation tạo/cập nhật stack `lab02-cfn` từ `packaged.yaml`, chạy bằng role `CfnDeployRole` |
+
+### 4.2. Cấu trúc thư mục
+
+```
+Phan2-CloudFormation/
+├── templates/               # Hạ tầng Bài 01 (Nested Stack)
+│   ├── main.yaml            # Stack cha, gọi 5 stack con
+│   ├── vpc.yaml  nat.yaml  route-tables.yaml  security-groups.yaml  ec2.yaml
+├── buildspec.yml            # Lệnh cho CodeBuild: cfn-lint, package, Taskcat
+├── .taskcat.yml             # Cấu hình Taskcat (region, tham số stack thử)
+└── pipeline/
+    └── pipeline.yaml        # CodeCommit, S3, IAM roles, CodeBuild, CodePipeline, EventBridge
+```
+
+### 4.3. Tài nguyên do `pipeline.yaml` tạo
+
+| Resource | Vai trò |
+|---|---|
+| `CodeRepo` (CodeCommit) | Repo `nt548-lab2`, nguồn của pipeline |
+| `ArtifactBucket` (S3) | Artifact giữa các stage và template con sau khi package. Bật versioning, mã hóa, chặn public |
+| `CodeBuildRole` | Ghi log, đọc/ghi bucket artifact, Taskcat tạo/xóa stack thử |
+| `CfnDeployRole` | CloudFormation dùng để tạo hạ tầng thật; được `iam:PassRole` chính nó cho nested stack (chỉ tới `cloudformation.amazonaws.com`) |
+| `PipelineRole` | Lấy code CodeCommit, gọi CodeBuild, tạo/cập nhật stack `lab02-cfn`, `iam:PassRole` cho `CfnDeployRole` |
+| `BuildProject` (CodeBuild) | `aws/codebuild/standard:7.0`, `BUILD_GENERAL1_SMALL` |
+| `Pipeline` (CodePipeline V2) | 4 stage Source → Build → Approval → Deploy |
+| `SourceChangeRule` (EventBridge) | Push vào `main` → chạy pipeline |
+
+### 4.4. Chuẩn bị
+
+- AWS CLI đã cấu hình (IAM user có quyền tạo IAM role, CodeCommit, CodeBuild, CodePipeline, CloudFormation, EC2, S3), region `us-east-1`.
+- Key Pair `lab01-key` tại `us-east-1`.
+- Công cụ trên máy: `pip install cfn-lint git-remote-codecommit`.
+
+Kiểm tra template trên máy (exit code phải là `0`):
+
+```powershell
+cfn-lint --ignore-checks W3002 -- Phan2-CloudFormation/templates/*.yaml
+cfn-lint Phan2-CloudFormation/pipeline/pipeline.yaml
+```
+
+> `W3002` chỉ nhắc rằng `TemplateURL` dạng đường dẫn local cần chạy `package`; buildspec chạy `package` ngay sau bước lint.
+
+### 4.5. Dựng pipeline và chạy
+
+```powershell
+# 1. Dựng pipeline (cần CAPABILITY_IAM vì template tạo IAM role)
+$myIp = (Invoke-RestMethod https://checkip.amazonaws.com).Trim() + "/32"
+aws cloudformation deploy --template-file Phan2-CloudFormation/pipeline/pipeline.yaml `
+  --stack-name lab02-pipeline --region us-east-1 --capabilities CAPABILITY_IAM `
+  --parameter-overrides MyIp=$myIp KeyName=lab01-key
+
+# 2. Thêm remote CodeCommit và push để kích hoạt pipeline
+git remote add codecommit codecommit::us-east-1://nt548-lab2
+git push codecommit <nhánh-hiện-tại>:main
+
+# 3. Lấy link trang pipeline
+aws cloudformation describe-stacks --stack-name lab02-pipeline --region us-east-1 `
+  --query "Stacks[0].Outputs[?OutputKey=='PipelineConsoleUrl'].OutputValue" --output text
+```
+
+Pipeline lần đầu tự chạy khi vừa tạo và stage Source báo lỗi vì repo còn trống; sau khi push thì chạy bình thường. Build mất khoảng 10–15 phút (Taskcat tạo và xóa NAT Gateway). Khi Build xanh, vào stage **Approval → Review → Approve** để deploy.
+
+### 4.6. Kiểm tra kết quả triển khai
+
+```powershell
+aws cloudformation describe-stacks --stack-name lab02-cfn --region us-east-1 --query "Stacks[0].Outputs" --output table
+ssh lab01-public  "curl -s https://checkip.amazonaws.com"                 # = PublicEc2PublicIp
+ssh lab01-private "hostname -I; curl -s https://checkip.amazonaws.com"    # = PrivateEc2PrivateIp và NatPublicIp
+```
+
+(`lab01-public` / `lab01-private` khai báo trong `~/.ssh/config`, `lab01-private` dùng `ProxyJump lab01-public`.)
+
+| TC | Nội dung | Kết quả mong đợi |
+|---|---|---|
+| TC21 | cfn-lint trong CodeBuild | Không có lỗi, phase PRE_BUILD SUCCEEDED |
+| TC22 | Taskcat | Stack thử `tCaT-lab02-cfn-...` CREATE_COMPLETE rồi tự xóa, test PASS |
+| TC23 | Tự kích hoạt | Push vào CodeCommit → pipeline chạy, Trigger là `CloudWatchEvent` (SourceChangeRule) |
+| TC24 | Duyệt và deploy | Sau Approve, stack `lab02-cfn` CREATE_COMPLETE, IAM role là `CfnDeployRole` |
+| TC25 | Hạ tầng hoạt động | Public EC2 ra Internet bằng IP của nó; Private EC2 (qua jump host) ra Internet bằng EIP của NAT |
+| TC26 | Pipeline chặn code lỗi | Push template có `Type: AWS::EC2::SecurityGrup` → cfn-lint `E3006`, exit 2, Build FAILED, Approval/Deploy không chạy |
+
+### 4.7. Dọn dẹp
+
+```powershell
+aws cloudformation delete-stack --stack-name lab02-cfn --region us-east-1
+aws cloudformation wait stack-delete-complete --stack-name lab02-cfn --region us-east-1
+# Làm rỗng bucket artifact (có versioning) trên S3 Console: chọn bucket → Empty
+aws cloudformation delete-stack --stack-name lab02-pipeline --region us-east-1
+aws s3 rb s3://<tcat-lab02-cfn-...> --force      # bucket Taskcat tự tạo, nếu còn
+```
 
 ---
 

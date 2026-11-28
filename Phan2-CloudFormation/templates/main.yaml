@@ -1,0 +1,95 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Stack cha Lab01 - goi 5 module (nested stack)
+
+Parameters:
+  EnvName:
+    Type: String
+    Default: lab01
+  MyIp:
+    Type: String
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/32$'
+    ConstraintDescription: Phai co dang x.x.x.x/32
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+  InstanceType:
+    Type: String
+    Default: t3.micro
+
+Resources:
+  # ---- 1. VPC ----
+  VpcStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: vpc.yaml
+      Parameters:
+        EnvName: !Ref EnvName
+
+  # ---- 2. NAT (can Public Subnet tu doi VPC) ----
+  NatStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: nat.yaml
+      Parameters:
+        EnvName: !Ref EnvName
+        PublicSubnetId: !GetAtt VpcStack.Outputs.PublicSubnetId
+
+  # ---- 3. Route Tables (can 5 thu tu 2 doi) ----
+  RouteTablesStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: route-tables.yaml
+      Parameters:
+        EnvName: !Ref EnvName
+        VpcId: !GetAtt VpcStack.Outputs.VpcId
+        InternetGatewayId: !GetAtt VpcStack.Outputs.InternetGatewayId
+        NatGatewayId: !GetAtt NatStack.Outputs.NatGatewayId
+        PublicSubnetId: !GetAtt VpcStack.Outputs.PublicSubnetId
+        PrivateSubnetId: !GetAtt VpcStack.Outputs.PrivateSubnetId
+
+  # ---- 4. Security Groups ----
+  SecurityGroupsStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: security-groups.yaml
+      Parameters:
+        EnvName: !Ref EnvName
+        VpcId: !GetAtt VpcStack.Outputs.VpcId
+        MyIp: !Ref MyIp                          
+
+  # ---- 5a. EC2 PUBLIC (goi module ec2 lan 1) ----
+  PublicEc2Stack:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: RouteTablesStack             
+    Properties:
+      TemplateURL: ec2.yaml
+      Parameters:
+        InstanceName: !Sub "${EnvName}-public-ec2"
+        InstanceType: !Ref InstanceType
+        SubnetId: !GetAtt VpcStack.Outputs.PublicSubnetId                       
+        SecurityGroupId: !GetAtt SecurityGroupsStack.Outputs.PublicSgId                 
+        KeyName: !Ref KeyName
+        IsPublic: "true"                       
+
+  # ---- 5b. EC2 PRIVATE (goi module ec2 lan 2) ----
+  PrivateEc2Stack:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: RouteTablesStack
+    Properties:
+      TemplateURL: ec2.yaml
+      Parameters:
+        InstanceName: !Sub "${EnvName}-private-ec2"
+        InstanceType: !Ref InstanceType
+        SubnetId: !GetAtt VpcStack.Outputs.PrivateSubnetId
+        SecurityGroupId: !GetAtt SecurityGroupsStack.Outputs.PrivateSgId
+        KeyName: !Ref KeyName
+        IsPublic: "false"
+
+Outputs:
+  VpcId:
+    Value: !GetAtt VpcStack.Outputs.VpcId
+  NatPublicIp:
+    Value: !GetAtt NatStack.Outputs.NatPublicIp                             
+  PublicEc2PublicIp:
+    Value: !GetAtt PublicEc2Stack.Outputs.PublicIp                              
+  PrivateEc2PrivateIp:
+    Value: !GetAtt PrivateEc2Stack.Outputs.PrivateIp                              

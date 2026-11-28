@@ -1,0 +1,52 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Module Security Groups - bao ve cho EC2 public va private
+
+Parameters:
+  EnvName:
+    Type: String
+    Default: lab01
+  VpcId:
+    Type: AWS::EC2::VPC::Id                         
+  MyIp:
+    Type: String
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/32$'  
+    ConstraintDescription: Phai co dang x.x.x.x/32
+
+Resources:
+  # ===== Bao ve nha MAT TIEN: chi cho IP cua minh SSH vao =====
+  PublicEc2SG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSH from my IP only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:           
+        - IpProtocol: tcp
+          FromPort: 22              
+          ToPort: 22                 
+          CidrIp: !Ref MyIp                 
+          Description: SSH from my IP
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvName}-public-ec2-sg"
+
+  # ===== Bao ve nha BEN TRONG: chi cho nguoi tu nha mat tien vao =====
+  PrivateEc2SG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSH from Public EC2 SG only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          SourceSecurityGroupId: !GetAtt PublicEc2SG.GroupId
+          Description: SSH from Public EC2 SG 
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvName}-private-ec2-sg"
+
+Outputs:
+  PublicSgId:
+    Value: !Ref PublicEc2SG                      
+  PrivateSgId:
+    Value: !Ref PrivateEc2SG
