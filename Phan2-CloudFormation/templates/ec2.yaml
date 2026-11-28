@@ -1,0 +1,59 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Module EC2 - 1 instance, goi 2 lan (public + private)
+
+Parameters:
+  InstanceName:
+    Type: String
+  AmiId:
+    # [MOI 1] Tu lay AMI Ubuntu 24.04 moi nhat tu kho tham so cong khai cua AWS
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t2.micro, t3.micro]    
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id             
+  SecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+  IsPublic:       
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+
+# [MOI 2] Cong tac: HasPublicIp dung khi IsPublic = "true"
+Conditions:
+  HasPublicIp: !Equals [!Ref IsPublic, "true"]
+
+Resources:
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId                         # goi y: lay tu Parameter
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref SubnetId
+      SecurityGroupIds:                    # [MOI 3] danh sach -> co dau gach dau dong
+        - !Ref SecurityGroupId
+      KeyName: !Ref KeyName
+      MetadataOptions:
+        HttpTokens: required               # bat buoc IMDSv2 (bao mat, giong ban Terraform)
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1            # o dia goc cua Ubuntu
+          Ebs:
+            VolumeSize: 8
+            VolumeType: gp3
+            Encrypted: true                # ma hoa o dia (bao mat)
+      Tags:
+        - Key: Name
+          Value: !Ref InstanceName                       # goi y: ten may lay tu Parameter
+
+Outputs:
+  InstanceId:
+    Value: !Ref Instance
+  PrivateIp:
+    Value: !GetAtt Instance.PrivateIp             # goi y: THUOC TINH PrivateIp cua Instance -> ham nao?
+  PublicIp:
+    Condition: HasPublicIp                 # chi xuat ra khi la may public
+    Value: !GetAtt Instance.PublicIp

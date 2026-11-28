@@ -1,0 +1,112 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Module VPC - tao VPC, Public Subnet, Private Subnet, Internet Gateway
+  va xuat ra Default Security Group cua VPC.
+
+# ============================================================
+# 1. PARAMETERS = DAU VAO (giong variables.tf ben Terraform)
+#    Stack cha (main.yaml) se truyen gia tri vao day.
+# ============================================================
+Parameters:
+  EnvName:
+    Type: String
+    Default: lab01
+    Description: Tien to dat ten cho tai nguyen (Name tag)
+
+  VpcCidr:
+    Type: String
+    Default: 10.0.0.0/16
+    Description: Dai IP cua toan bo VPC
+
+  PublicSubnetCidr:
+    Type: String
+    Default: 10.0.1.0/24
+
+  PrivateSubnetCidr:
+    Type: String
+    Default: 10.0.2.0/24
+
+  AvailabilityZone:
+    # Kieu dac biet cua AWS: CloudFormation tu kiem tra AZ co ton tai khong
+    Type: AWS::EC2::AvailabilityZone::Name
+    Default: us-east-1a
+
+# ============================================================
+# 2. RESOURCES = TAI NGUYEN THAT (giong main.tf trong module)
+# ============================================================
+Resources:
+  # ---------- VPC ----------
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr          # !Ref Parameter -> lay gia tri dau vao
+      EnableDnsSupport: true            # bat DNS noi bo cua AWS
+      EnableDnsHostnames: true          # cap ten DNS cho instance
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvName}-vpc"  # !Sub -> ghep chuoi: "lab01-vpc"
+
+  # ---------- Internet Gateway ----------
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvName}-igw"
+
+  # KHAC Terraform: CloudFormation tao IGW va GAN IGW vao VPC la 2 buoc rieng.
+  # Thieu resource nay thi IGW ton tai nhung khong noi voi VPC nao.
+  VPCGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC                   # !Ref Resource -> lay ID cua VPC o tren
+      InternetGatewayId: !Ref InternetGateway
+
+  # ---------- Public Subnet ----------
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: !Ref PublicSubnetCidr
+      AvailabilityZone: !Ref AvailabilityZone
+      MapPublicIpOnLaunch: true         # EC2 tao trong subnet nay tu co Public IP
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvName}-public-subnet"
+
+  # ---------- Private Subnet ----------
+  PrivateSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: !Ref PrivateSubnetCidr
+      AvailabilityZone: !Ref AvailabilityZone
+      MapPublicIpOnLaunch: false        # KHONG cap Public IP -> khong ai tu Internet vao duoc
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvName}-private-subnet"
+
+  # Default Security Group: AWS TU TAO khi tao VPC, CloudFormation khong co
+  # resource rieng de tao/sua no (khac Terraform co aws_default_security_group).
+  # Vi vay o day chi lay ID cua no ra bang !GetAtt VPC.DefaultSecurityGroup (xem Outputs).
+
+# ============================================================
+# 3. OUTPUTS = DAU RA (giong output.tf)
+#    Stack cha lay bang: !GetAtt VpcStack.Outputs.<Ten>
+# ============================================================
+Outputs:
+  VpcId:
+    Value: !Ref VPC
+
+  PublicSubnetId:
+    Value: !Ref PublicSubnet
+
+  PrivateSubnetId:
+    Value: !Ref PrivateSubnet
+
+  InternetGatewayId:
+    Value: !Ref InternetGateway
+
+  DefaultSecurityGroupId:
+    # !GetAtt -> lay THUOC TINH cua resource (khong phai ID chinh)
+    Value: !GetAtt VPC.DefaultSecurityGroup

@@ -1,0 +1,17 @@
+# ==============================================================
+# .taskcat.yml - cau hinh Taskcat
+# Taskcat deploy THAT template len AWS, kiem tra CREATE_COMPLETE roi tu xoa.
+# ==============================================================
+project:
+  name: lab02-cfn            # chu thuong, dung lam tien to ten stack/bucket cua Taskcat
+  regions:
+    - us-east-1
+
+tests:
+  default:
+    # File do buoc 'aws cloudformation package' trong buildspec tao ra
+    template: ./packaged.yaml
+    parameters:
+      EnvName: tcat              # tai nguyen test co ten tcat-vpc, tcat-nat... de phan biet voi stack that
+      MyIp: 203.0.113.10/32      # IP mau (dai TEST-NET-3): stack thu khong can SSH vao
+      KeyName: lab01-key         # Key Pair phai co san o us-east-1

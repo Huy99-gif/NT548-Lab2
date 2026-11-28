@@ -1,0 +1,309 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Lab02 Phan 2 - Pipeline CI/CD cho CloudFormation:
+  CodeCommit -> CodeBuild (cfn-lint + package + Taskcat) -> Duyet tay -> CloudFormation deploy.
+
+# ============================================================
+# PARAMETERS
+# ============================================================
+Parameters:
+  RepoName:
+    Type: String
+    Default: nt548-lab2
+    Description: Ten repo CodeCommit (pipeline lay code tu day)
+  BranchName:
+    Type: String
+    Default: main
+    Description: Nhanh nao duoc push thi pipeline chay
+  TargetStackName:
+    Type: String
+    Default: lab02-cfn
+    Description: Ten stack ha tang that do stage Deploy tao ra
+  MyIp:
+    Type: String
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/32$'
+    ConstraintDescription: Phai co dang x.x.x.x/32
+    Description: IP duoc SSH vao Public EC2 cua stack that
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: Key Pair cho EC2 (dung chung cho Taskcat va stack that)
+
+Resources:
+  # ============================================================
+  # 1. NOI LUU TRU
+  # ============================================================
+  # Repo Git tren AWS - Source cua pipeline
+  CodeRepo:
+    Type: AWS::CodeCommit::Repository
+    Properties:
+      RepositoryName: !Ref RepoName
+      RepositoryDescription: NT548 Lab02 - ma nguon CloudFormation (Phan 2)
+
+  # Bucket chua artifact cua pipeline + template con sau buoc package
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:          # chan hoan toan truy cap public
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # ============================================================
+  # 2. IAM ROLE - moi dich vu mot role, chi du quyen can dung
+  # ============================================================
+  # Role cho CodeBuild: chay cfn-lint, package (ghi S3) va Taskcat (tao stack thu)
+  CodeBuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codebuild.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: codebuild-lab02
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs                       # ghi log build vao CloudWatch
+                Effect: Allow
+                Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                Resource: "*"
+              - Sid: ArtifactBucket             # doc source, ghi packaged.yaml + template con
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:ListBucket, s3:GetBucketLocation]
+                Resource:
+                  - !GetAtt ArtifactBucket.Arn
+                  - !Sub "${ArtifactBucket.Arn}/*"
+              - Sid: TaskcatBucket              # Taskcat tu tao bucket ten tcat-... de upload template
+                Effect: Allow
+                Action: s3:*
+                Resource: ["arn:aws:s3:::tcat-*", "arn:aws:s3:::tcat-*/*"]
+              - Sid: ListBuckets
+                Effect: Allow
+                Action: [s3:ListAllMyBuckets]
+                Resource: "*"
+              - Sid: TaskcatDeploy              # Taskcat tao/xoa stack thu: VPC, NAT, EC2...
+                Effect: Allow
+                Action: [cloudformation:*, ec2:*]
+                Resource: "*"
+              - Sid: AmiLookup                  # tham so AmiId kieu SSM (AMI Ubuntu moi nhat)
+                Effect: Allow
+                Action: [ssm:GetParameters, ssm:GetParameter]
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}::parameter/aws/service/*"
+              - Sid: Identity
+                Effect: Allow
+                Action: [sts:GetCallerIdentity]
+                Resource: "*"
+
+  # Role cho CloudFormation o stage Deploy: tao ha tang that
+  CfnDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudformation.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: cfn-deploy-lab02
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Infra                      # VPC, Subnet, IGW, NAT, EIP, Route, SG, EC2 + nested stack
+                Effect: Allow
+                Action: [ec2:*, cloudformation:*]
+                Resource: "*"
+              - Sid: AmiLookup
+                Effect: Allow
+                Action: [ssm:GetParameters, ssm:GetParameter]
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}::parameter/aws/service/*"
+              - Sid: ReadNestedTemplates        # doc template con da package len S3
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub "${ArtifactBucket.Arn}/*"
+
+  # Role cho CodePipeline: dieu phoi cac stage
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codepipeline.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: pipeline-lab02
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Artifacts
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:GetBucketVersioning, s3:ListBucket]
+                Resource:
+                  - !GetAtt ArtifactBucket.Arn
+                  - !Sub "${ArtifactBucket.Arn}/*"
+              - Sid: Source                     # lay code tu CodeCommit
+                Effect: Allow
+                Action:
+                  - codecommit:GetBranch
+                  - codecommit:GetCommit
+                  - codecommit:GetRepository
+                  - codecommit:UploadArchive
+                  - codecommit:GetUploadArchiveStatus
+                  - codecommit:CancelUploadArchive
+                Resource: !GetAtt CodeRepo.Arn
+              - Sid: Build                      # goi CodeBuild
+                Effect: Allow
+                Action: [codebuild:StartBuild, codebuild:BatchGetBuilds]
+                Resource: !GetAtt BuildProject.Arn
+              - Sid: Deploy                     # tao/cap nhat stack that
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateStack
+                  - cloudformation:UpdateStack
+                  - cloudformation:DeleteStack
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:GetTemplate
+                  - cloudformation:ValidateTemplate
+                Resource: !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${TargetStackName}/*"
+              - Sid: PassCfnRole                # giao role CfnDeployRole cho CloudFormation
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt CfnDeployRole.Arn
+
+  # ============================================================
+  # 3. CODEBUILD - may Linux tam chay buildspec.yml
+  # ============================================================
+  BuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Description: cfn-lint + package + Taskcat cho template Lab02
+      ServiceRole: !GetAtt CodeBuildRole.Arn
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: Phan2-CloudFormation/buildspec.yml   # duong dan tinh tu goc repo
+      Artifacts:
+        Type: CODEPIPELINE
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL               # nam trong Free Tier CodeBuild
+        Image: aws/codebuild/standard:7.0
+        EnvironmentVariables:
+          - Name: ARTIFACT_BUCKET                        # buildspec dung bien nay cho lenh package
+            Value: !Ref ArtifactBucket
+      TimeoutInMinutes: 40                               # Taskcat tao NAT mat vai phut
+
+  # ============================================================
+  # 4. CODEPIPELINE - 4 stage
+  # ============================================================
+  Pipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      PipelineType: V2
+      RoleArn: !GetAtt PipelineRole.Arn
+      ArtifactStore:
+        Type: S3
+        Location: !Ref ArtifactBucket
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: CodeCommit
+              ActionTypeId: { Category: Source, Owner: AWS, Provider: CodeCommit, Version: "1" }
+              Configuration:
+                RepositoryName: !GetAtt CodeRepo.Name
+                BranchName: !Ref BranchName
+                PollForSourceChanges: false             # dung EventBridge (SourceChangeRule) thay cho polling
+              OutputArtifacts: [{ Name: SourceOutput }]
+
+        - Name: Build
+          Actions:
+            - Name: Lint-Package-Taskcat
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: "1" }
+              Configuration:
+                ProjectName: !Ref BuildProject
+              InputArtifacts: [{ Name: SourceOutput }]
+              OutputArtifacts: [{ Name: BuildOutput }]  # chua packaged.yaml
+
+        - Name: Approval
+          Actions:
+            - Name: Review-before-deploy
+              ActionTypeId: { Category: Approval, Owner: AWS, Provider: Manual, Version: "1" }
+              Configuration:
+                CustomData: Build da qua cfn-lint va Taskcat. Approve de tao ha tang that (NAT tinh phi theo gio).
+
+        - Name: Deploy
+          Actions:
+            - Name: CloudFormation-Deploy
+              ActionTypeId: { Category: Deploy, Owner: AWS, Provider: CloudFormation, Version: "1" }
+              Configuration:
+                ActionMode: CREATE_UPDATE               # chua co stack thi tao, co roi thi cap nhat
+                StackName: !Ref TargetStackName
+                TemplatePath: BuildOutput::packaged.yaml
+                RoleArn: !GetAtt CfnDeployRole.Arn
+                ParameterOverrides: !Sub '{"EnvName": "lab02", "MyIp": "${MyIp}", "KeyName": "${KeyName}"}'
+              InputArtifacts: [{ Name: BuildOutput }]
+
+  # ============================================================
+  # 5. TU DONG KICH HOAT: push len CodeCommit -> pipeline chay
+  # ============================================================
+  SourceChangeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: start-pipeline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: codepipeline:StartPipelineExecution
+                Resource: !Sub "arn:aws:codepipeline:${AWS::Region}:${AWS::AccountId}:${Pipeline}"
+
+  SourceChangeRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Push vao nhanh BranchName cua repo -> chay pipeline
+      EventPattern:
+        source: [aws.codecommit]
+        detail-type: [CodeCommit Repository State Change]
+        resources: [!GetAtt CodeRepo.Arn]
+        detail:
+          event: [referenceCreated, referenceUpdated]
+          referenceType: [branch]
+          referenceName: [!Ref BranchName]
+      Targets:
+        - Id: lab02-pipeline
+          Arn: !Sub "arn:aws:codepipeline:${AWS::Region}:${AWS::AccountId}:${Pipeline}"
+          RoleArn: !GetAtt SourceChangeRole.Arn
+
+Outputs:
+  CodeCommitGrcUrl:
+    Description: Dia chi remote dung voi git-remote-codecommit
+    Value: !Sub "codecommit::${AWS::Region}://${RepoName}"
+  CodeCommitHttpUrl:
+    Value: !GetAtt CodeRepo.CloneUrlHttp
+  PipelineName:
+    Value: !Ref Pipeline
+  PipelineConsoleUrl:
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/codesuite/codepipeline/pipelines/${Pipeline}/view?region=${AWS::Region}"
+  ArtifactBucketName:
+    Value: !Ref ArtifactBucket
+  BuildProjectName:
+    Value: !Ref BuildProject

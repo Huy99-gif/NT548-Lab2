@@ -1,0 +1,54 @@
+# ==============================================================
+# buildspec.yml - lenh cho AWS CodeBuild (stage Build cua CodePipeline)
+# Luong: cai cong cu -> cfn-lint -> package (day template con len S3)
+#        -> Taskcat (deploy THU that roi tu xoa) -> xuat packaged.yaml
+# ==============================================================
+version: 0.2
+
+env:
+  variables:
+    # Thu muc chua code Phan 2 (tinh tu goc repo)
+    PROJECT_DIR: Phan2-CloudFormation
+  # ARTIFACT_BUCKET duoc truyen vao tu CodeBuild project (xem pipeline.yaml)
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      # setuptools<80: taskcat 0.9.x con dung pkg_resources (da bi bo o setuptools moi)
+      - pip install --quiet cfn-lint taskcat "setuptools<80"
+      - cfn-lint --version
+      - taskcat --version
+
+  pre_build:
+    commands:
+      - cd "$CODEBUILD_SRC_DIR/$PROJECT_DIR"
+      # 1. Kiem tra cu phap. Bo qua W3002 (nhac phai chay 'package' -> buoc ngay sau se chay).
+      #    Con canh bao/loi khac -> cfn-lint tra exit code != 0 -> build FAIL -> pipeline dung.
+      - cfn-lint --ignore-checks W3002 -- templates/*.yaml
+
+  build:
+    commands:
+      - cd "$CODEBUILD_SRC_DIR/$PROJECT_DIR"
+      # 2. Upload 5 template con len S3, sinh packaged.yaml (TemplateURL -> link S3)
+      - >-
+        aws cloudformation package
+        --template-file templates/main.yaml
+        --s3-bucket "$ARTIFACT_BUCKET"
+        --s3-prefix nested
+        --output-template-file packaged.yaml
+      # 3. Taskcat: deploy thu packaged.yaml (cau hinh trong .taskcat.yml),
+      #    cho CREATE_COMPLETE, sau do tu xoa stack thu. Stack loi -> build FAIL.
+      #    --lint-disable: da chay cfn-lint rieng o tren.
+      - taskcat test run --lint-disable --minimal-output
+
+  post_build:
+    commands:
+      - echo "Build ket thuc luc $(date)"
+
+# File chuyen sang stage Deploy (CloudFormation) cua CodePipeline
+artifacts:
+  base-directory: Phan2-CloudFormation
+  files:
+    - packaged.yaml
