@@ -131,6 +131,13 @@ Resources:
                 Effect: Allow
                 Action: [s3:GetObject, s3:GetObjectVersion]
                 Resource: !Sub "${ArtifactBucket.Arn}/*"
+              - Sid: PassRoleToNestedStacks     # stack cha giao lai chinh role nay cho 5 stack con
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/${AWS::StackName}-CfnDeployRole-*"
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: cloudformation.amazonaws.com
 
   # Role cho CodePipeline: dieu phoi cac stage
   PipelineRole:
