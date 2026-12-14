@@ -10,7 +10,7 @@
 | 1 | Đào Quốc Huy | 24520655 |
 | 2 | Lê Văn An | 24520051 |
 | 3 | Nguyễn Ngọc Thuận | 24521742 |
-
+| 4 | Trần Gia Bảo | 23520140 |
 ## Mục lục
 
 - [1. Tổng quan](#1-tổng-quan)
