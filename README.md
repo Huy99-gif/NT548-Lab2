@@ -63,7 +63,9 @@ Hạ tầng ở Phần 1 kế thừa từ Bài tập 01 (VPC, Route Tables, NAT 
     ├── k8s/                           # Manifest Kubernetes (Deployment, Service, Secret, PVC...)
     ├── docker-compose.yml             # Chạy nhanh toàn bộ hệ thống không cần Kubernetes
     ├── Jenkinsfile                    # Pipeline CI/CD
-    └── sonar-project.properties
+    ├── sonar-project.properties
+    ├── trivy.yaml                     # Cấu hình quét bảo mật Trivy
+    └── .trivyignore                   # Danh sách CVE/misconfig bỏ qua (nếu có)
 ```
 
 ---
@@ -410,12 +412,15 @@ New Item → **Pipeline** → Pipeline script from SCM → Git:
 | Test user-service / frontend | `mvn test` trong container `maven:3.9-eclipse-temurin-17` |
 | Test product-service | `pytest` trong container `python:3.12-slim` |
 | SonarQube Analysis | Quét mã nguồn bằng `sonar-scanner-cli`, đọc `sonar-project.properties` |
+| Trivy Scan (Source Code & Config) | Quét lỗ hổng phụ thuộc (`pom.xml`, `requirements.txt`), misconfig (`Dockerfile`, `k8s/*.yaml`, `docker-compose.yml`) và secret bị lộ bằng `trivy fs` |
 | Build Docker images | Build 3 image, gắn tag theo số build (`:$BUILD_NUMBER`) và `:latest` |
-| Trivy Scan (optional) | Quét lỗ hổng HIGH/CRITICAL của 3 image, chỉ chạy khi tick `RUN_TRIVY` |
+| Trivy Scan (Docker Images) | Quét lỗ hổng HIGH/CRITICAL và secret trong 3 image bằng `trivy image`, xuất báo cáo JSON |
+| Push to Docker Hub | Đăng nhập Docker Hub và đẩy 3 image lên registry |
 | Deploy to Kubernetes | Đổi tag trong manifest, `kubectl apply -f k8s/`, chờ `rollout status` |
 
 Tham số khi chạy (Build with Parameters):
-- `RUN_TRIVY`: bật quét Trivy (mặc định tắt, lần đầu phải tải cơ sở dữ liệu lỗ hổng nên lâu).
+- `RUN_TRIVY`: bật quét bảo mật Trivy cho cả mã nguồn/cấu hình và Docker image (mặc định **bật**; lần đầu tải cơ sở dữ liệu lỗ hổng nên lâu, các lần sau dùng volume `trivy-cache`).
+- `ENFORCE_TRIVY`: bật để pipeline **fail** và chặn push/deploy nếu Trivy phát hiện lỗ hổng HIGH/CRITICAL (mặc định tắt — chỉ đánh dấu stage `UNSTABLE`).
 - `ENFORCE_QUALITY_GATE`: bật để pipeline fail nếu SonarQube Quality Gate không đạt (mặc định tắt).
 
 Cách chạy: vào job → **Build with Parameters** → **Build**. Lần đầu mất khoảng 30-40 phút vì phải tải image và thư viện; các lần sau chỉ vài phút nhờ cache.
@@ -449,7 +454,7 @@ kubectl exec deploy/postgres -- psql -U product_svc -d products_db -c "SELECT * 
 
 **SonarQube:** mở `http://localhost:9000`, project `microservices-demo` hiển thị kết quả phân tích (bug, vulnerability, code smell, Quality Gate).
 
-**Trivy:** mở Console Output của build (đã tick `RUN_TRIVY`), tìm phần log stage Trivy để xem bảng lỗ hổng của từng image.
+**Trivy:** mở Console Output của build để xem bảng kết quả quét mã nguồn/cấu hình và từng Docker image, hoặc tải các file báo cáo JSON (`fs-report.json`, `<service>-image-report.json`) trong mục **Build Artifacts** của trang build Jenkins. Để loại trừ CVE/misconfig không áp dụng (kèm lý do), thêm vào [`.trivyignore`](Phan3-Jenkins/.trivyignore).
 
 **Kết quả test:** trang build trong Jenkins → **Test Result**.
 

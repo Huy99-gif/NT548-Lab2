@@ -1,0 +1,4 @@
+# Danh sach cac CVE hoac misconfig ID duoc phep bo qua (kem ly do)
+# Vi du:
+# CVE-2024-12345  # Khong anh huong den service nay (da xac minh)
+# AVD-DS-0002     # Container can quyen root trong moi truong lab

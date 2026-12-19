@@ -2,7 +2,8 @@ pipeline {
     agent any
 
     parameters {
-        booleanParam(name: 'RUN_TRIVY', defaultValue: false, description: 'Quet bao mat image bang Trivy (tuy chon)')
+        booleanParam(name: 'RUN_TRIVY', defaultValue: true, description: 'Quet bao mat ma nguon, cau hinh va Docker image bang Trivy')
+        booleanParam(name: 'ENFORCE_TRIVY', defaultValue: false, description: 'Fail pipeline neu Trivy phat hien lo hong HIGH/CRITICAL')
         booleanParam(name: 'ENFORCE_QUALITY_GATE', defaultValue: false, description: 'Fail pipeline neu SonarQube Quality Gate khong dat')
     }
 
@@ -66,6 +67,42 @@ pipeline {
             }
         }
 
+        stage('Trivy Scan (Source Code & Config)') {
+            when {
+                expression { params.RUN_TRIVY }
+            }
+            steps {
+                dir(env.APP_DIR) {
+                    script {
+                        def runFsScan = {
+                            sh '''
+                                set +e
+                                mkdir -p trivy-reports
+                                docker run --rm --volumes-from $(hostname) -v trivy-cache:/root/.cache/ -w "$PWD" aquasec/trivy:latest fs \
+                                    --config trivy.yaml --ignorefile .trivyignore \
+                                    --scanners vuln,misconfig,secret \
+                                    --format json --output trivy-reports/fs-report.json \
+                                    --exit-code 1 --no-progress .
+                                SCAN_EXIT=$?
+                                if [ -f trivy-reports/fs-report.json ]; then
+                                    docker run --rm --volumes-from $(hostname) -v trivy-cache:/root/.cache/ -w "$PWD" aquasec/trivy:latest convert \
+                                        --format table trivy-reports/fs-report.json
+                                fi
+                                exit $SCAN_EXIT
+                            '''
+                        }
+                        if (params.ENFORCE_TRIVY) {
+                            runFsScan()
+                        } else {
+                            catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
+                                runFsScan()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         stage('Build Docker images') {
             steps {
                 dir(env.APP_DIR) {
@@ -78,17 +115,45 @@ pipeline {
             }
         }
 
-        stage('Trivy Scan (optional)') {
+        stage('Trivy Scan (Docker Images)') {
             when {
                 expression { params.RUN_TRIVY }
             }
             steps {
-                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
-                    sh '''
-                        for img in user-service product-service frontend; do
-                            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache/ aquasec/trivy:latest image --timeout 30m --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --no-progress $DOCKERHUB_USER/$img:$BUILD_NUMBER
-                        done
-                    '''
+                dir(env.APP_DIR) {
+                    script {
+                        def runImageScan = {
+                            sh '''
+                                set +e
+                                mkdir -p trivy-reports
+                                OVERALL_EXIT=0
+                                for img in user-service product-service frontend; do
+                                    echo "===== Trivy Image Scan: $DOCKERHUB_USER/$img:$BUILD_NUMBER ====="
+                                    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock --volumes-from $(hostname) -v trivy-cache:/root/.cache/ -w "$PWD" aquasec/trivy:latest image \
+                                        --config trivy.yaml --ignorefile .trivyignore \
+                                        --scanners vuln,secret \
+                                        --format json --output trivy-reports/${img}-image-report.json \
+                                        --exit-code 1 --no-progress $DOCKERHUB_USER/$img:$BUILD_NUMBER
+                                    IMG_EXIT=$?
+                                    if [ $IMG_EXIT -ne 0 ]; then
+                                        OVERALL_EXIT=$IMG_EXIT
+                                    fi
+                                    if [ -f trivy-reports/${img}-image-report.json ]; then
+                                        docker run --rm --volumes-from $(hostname) -v trivy-cache:/root/.cache/ -w "$PWD" aquasec/trivy:latest convert \
+                                            --format table trivy-reports/${img}-image-report.json
+                                    fi
+                                done
+                                exit $OVERALL_EXIT
+                            '''
+                        }
+                        if (params.ENFORCE_TRIVY) {
+                            runImageScan()
+                        } else {
+                            catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
+                                runImageScan()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -130,6 +195,7 @@ pipeline {
     post {
         always {
             junit allowEmptyResults: true, testResults: '**/target/surefire-reports/*.xml,**/product-service/report.xml'
+            archiveArtifacts artifacts: "${env.APP_DIR}/trivy-reports/*.json", allowEmptyArchive: true
             sh 'kubectl get pods,svc || true'
         }
         success {

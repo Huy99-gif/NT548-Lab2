@@ -1,0 +1,24 @@
+# Cau hinh Trivy cho Phan 3 (Microservices CI/CD)
+timeout: 30m
+
+scan:
+  skip-dirs:
+    - "**/target"
+    - "**/__pycache__"
+    - "**/.pytest_cache"
+    - "**/.git"
+    - "trivy-reports"
+  offline-scan: false
+
+vulnerability:
+  type:
+    - os
+    - library
+
+# Muc do nghiem trong can bao cao
+severity:
+  - HIGH
+  - CRITICAL
+
+# Dat true neu chi muon hien thi lo hong da co ban va (fixed)
+# ignore-unfixed: true
