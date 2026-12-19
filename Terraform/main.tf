@@ -75,3 +75,7 @@ module "private_ec2" {
   # Private route table (-> NAT) phải xong trước khi tạo instance
   depends_on = [module.route_tables]
 }
+
+
+
+
